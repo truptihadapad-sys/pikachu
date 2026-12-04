@@ -1,4 +1,4 @@
-"""Project 1 RAG: Ingest knowledge_base documents into ChromaDB."""
+"""Project 1 RAG: Idempotent ingestion of knowledge_base documents into ChromaDB."""
 
 from __future__ import annotations
 
@@ -37,12 +37,13 @@ def ingest_knowledge_base(kb_dir: Path | None = None, db_dir: Path | None = None
 
     docs, ids, metas = [], [], []
     if kb_dir.is_dir():
-        for p in sorted(kb_dir.iterdir()):
-            if p.is_file() and p.suffix.lower() in {".md", ".txt", ""}:
+        for p in sorted(kb_dir.rglob("*")):
+            if p.is_file() and p.suffix.lower() in {".md", ".txt"}:
+                rel = p.relative_to(kb_dir).as_posix()
                 text = p.read_text(encoding="utf-8", errors="ignore")
-                for chunk_text, meta in _chunk_text(text, p.name):
+                for chunk_text, meta in _chunk_text(text, rel):
                     docs.append(chunk_text)
-                    ids.append(f"{p.name}::{meta['chunk_index']}")
+                    ids.append(f"{rel}::{meta['chunk_index']}")
                     metas.append(meta)
     if docs:
         col.upsert(documents=docs, ids=ids, metadatas=metas)
