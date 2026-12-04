@@ -50,6 +50,13 @@ def ingest_knowledge_base(kb_dir: Path | None = None, db_dir: Path | None = None
     return col.count()
 
 
+def ingest_directory(kb_dir: Path | str | None = None, db_dir: Path | str | None = None) -> int:
+    """Ingest all markdown/text files from kb_dir into ChromaDB at db_dir."""
+    kb_path = Path(kb_dir) if kb_dir is not None else None
+    db_path = Path(db_dir) if db_dir is not None else None
+    return ingest_knowledge_base(kb_dir=kb_path, db_dir=db_path)
+
+
 if __name__ == "__main__":
-    count = ingest_knowledge_base()
+    count = ingest_directory()
     print(f"Indexed {count} knowledge_base chunks into ChromaDB.")
