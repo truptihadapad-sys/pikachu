@@ -1,62 +1,70 @@
-"""Project 1 RAG: Idempotent ingestion of knowledge_base documents into ChromaDB."""
+"""Day 2: Idempotent sliding-window chunking and ChromaDB ingestion pipeline."""
 
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 import chromadb
 
-BASE_DIR = Path(__file__).resolve().parent
+DEFAULT_KB_DIR = Path(__file__).resolve().parent / "knowledge_base"
+DEFAULT_DB_DIR = Path(__file__).resolve().parent / "chroma_db"
 
 
-def _chunk_text(text: str, source: str, chunk_size: int = 500, overlap: int = 50) -> list[tuple[str, dict]]:
-    """Split text into overlapping chunks with source metadata."""
-    chunks: list[tuple[str, dict]] = []
-    clean = text.strip()
+def chunk_text(text: str, chunk_size: int = 500, overlap: int = 50) -> list[str]:
+    """Split text into overlapping character chunks."""
+    clean = " ".join(text.split())
     if not clean:
-        return chunks
-    start = 0
-    idx = 0
-    while start < len(clean):
-        end = min(len(clean), start + chunk_size)
-        piece = clean[start:end].strip()
+        return []
+    if len(clean) <= chunk_size:
+        return [clean]
+
+    step = max(1, chunk_size - overlap)
+    chunks: list[str] = []
+    for start in range(0, len(clean), step):
+        piece = clean[start : start + chunk_size].strip()
         if piece:
-            chunks.append((piece, {"source": source, "chunk_index": idx}))
-            idx += 1
-        if end >= len(clean):
+            chunks.append(piece)
+        if start + chunk_size >= len(clean):
             break
-        start = max(0, end - overlap)
     return chunks
 
 
-def ingest_knowledge_base(kb_dir: Path | None = None, db_dir: Path | None = None) -> int:
-    kb_dir = kb_dir or (BASE_DIR / "knowledge_base")
-    db_dir = db_dir or (BASE_DIR / "chroma_db")
+def ingest_directory(
+    kb_dir: Path = DEFAULT_KB_DIR,
+    db_dir: Path = DEFAULT_DB_DIR,
+    collection_name: str = "ece_knowledge",
+    chunk_size: int = 500,
+    overlap: int = 50,
+) -> int:
+    """Ingest all .md/.txt files in kb_dir into persistent ChromaDB using idempotent upsert."""
     db_dir.mkdir(parents=True, exist_ok=True)
     client = chromadb.PersistentClient(path=str(db_dir))
-    col = client.get_or_create_collection("knowledge_base")
+    collection = client.get_or_create_collection(collection_name)
 
     docs, ids, metas = [], [], []
-    if kb_dir.is_dir():
-        for p in sorted(kb_dir.rglob("*")):
-            if p.is_file() and p.suffix.lower() in {".md", ".txt"}:
-                rel = p.relative_to(kb_dir).as_posix()
-                text = p.read_text(encoding="utf-8", errors="ignore")
-                for chunk_text, meta in _chunk_text(text, rel):
-                    docs.append(chunk_text)
-                    ids.append(f"{rel}::{meta['chunk_index']}")
-                    metas.append(meta)
+    for path in sorted(kb_dir.glob("*")):
+        if path.suffix.lower() not in {".md", ".txt"} or not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        for idx, chunk in enumerate(chunk_text(text, chunk_size=chunk_size, overlap=overlap)):
+            docs.append(chunk)
+            ids.append(f"{path.name}::chunk_{idx}")
+            metas.append({"source": path.name, "chunk_index": idx})
+
     if docs:
-        col.upsert(documents=docs, ids=ids, metadatas=metas)
-    return col.count()
+        collection.upsert(documents=docs, ids=ids, metadatas=metas)
+    return collection.count()
 
 
-def ingest_directory(kb_dir: Path | str | None = None, db_dir: Path | str | None = None) -> int:
-    """Ingest all markdown/text files from kb_dir into ChromaDB at db_dir."""
-    kb_path = Path(kb_dir) if kb_dir is not None else None
-    db_path = Path(db_dir) if db_dir is not None else None
-    return ingest_knowledge_base(kb_dir=kb_path, db_dir=db_path)
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Ingest ECE knowledge base into ChromaDB.")
+    parser.add_argument("--kb-dir", type=Path, default=DEFAULT_KB_DIR)
+    parser.add_argument("--db-dir", type=Path, default=DEFAULT_DB_DIR)
+    args = parser.parse_args()
+
+    total = ingest_directory(args.kb_dir, args.db_dir)
+    print(f"Ingestion complete. Collection 'ece_knowledge' now holds {total} chunks.")
 
 
 if __name__ == "__main__":
-    count = ingest_directory()
-    print(f"Indexed {count} knowledge_base chunks into ChromaDB.")
+    main()
